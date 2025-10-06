@@ -1,0 +1,15 @@
+fastapi
+uvicorn[standard]
+sqlalchemy>=2.0
+pydantic>=2
+psycopg[binary]
+httpx
+tenacity
+python-dotenv
+pytest
+pandas
+yfinance
+anyio
+python-jose[cryptography]
+prometheus-fastapi-instrumentator
+structlog
