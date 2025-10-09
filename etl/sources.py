@@ -1,31 +1,27 @@
-from decimal import Decimal
 from datetime import datetime, timezone
-from tenacity import retry, wait_exponential, stop_after_attempt
+from decimal import Decimal
+from typing import Optional
 import yfinance as yf
-import pandas as pd
+from tenacity import retry, stop_after_attempt, wait_exponential
 
-pd.options.mode.copy_on_write = True
-
-def decimalize(x: float) -> Decimal:
+def _decimalize(x) -> Optional[Decimal]:
+    if x is None:
+        return None
     return Decimal(str(round(float(x), 6)))
 
-@retry(wait=wait_exponential(multiplier=1, min=1, max=10), stop=stop_after_attempt(4))
-def fetch_price_yahoo_snapshot(ticker: str) -> tuple[Decimal, datetime]:
-    t = yf.Ticker(ticker)
-    price = None
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, max=4))
+def fetch_latest_price(symbol: str) -> tuple[Optional[Decimal], Optional[datetime]]:
+    tkr = yf.Ticker(symbol)
     try:
-        fi = t.fast_info
-        if fi and "lastPrice" in fi and fi["lastPrice"]:
-            price = decimalize(fi["lastPrice"])
+        p = tkr.fast_info.last_price
+        if p is not None:
+            return _decimalize(p), datetime.now(timezone.utc)
     except Exception:
-        price = None
-
-    if price is not None:
-        return price, datetime.now(timezone.utc).replace(microsecond=0)
-
-    df = t.history(period="1d", interval="1m")
-    if df is None or df.empty:
-        raise RuntimeError(f"No data from Yahoo for {ticker}")
-    close_px = df["Close"].iloc[-1]
-    ts_utc = df.index[-1].tz_convert("UTC").to_pydatetime().replace(microsecond=0)
-    return decimalize(close_px), ts_utc
+        pass
+    hist = tkr.history(period="1d", interval="1m")
+    if hist is None or hist.empty:
+        return None, None
+    last_row = hist.iloc[-1]
+    price = _decimalize(last_row.get("Close"))
+    ts = last_row.name.to_pydatetime().astimezone(timezone.utc)
+    return price, ts

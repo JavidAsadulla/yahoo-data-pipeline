@@ -1,25 +1,32 @@
 import os
+from contextlib import contextmanager
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from sqlalchemy.orm import sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://admin:pgpass@db:5432/yahoo")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://user:password@db:5432/marketdb")
 DB_SCHEMA = os.getenv("DB_SCHEMA", "market")
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
-
-class Base(DeclarativeBase):
-    pass
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    future=True,
+)
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 def ensure_schema():
-    if engine.url.get_backend_name().startswith("postgres") and DB_SCHEMA:
-        with engine.begin() as conn:
-            conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{DB_SCHEMA}"'))
+    with engine.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{DB_SCHEMA}";'))
+        conn.execute(text(f'SET search_path TO "{DB_SCHEMA}", public;'))
 
-def get_db():
-    db = SessionLocal()
+@contextmanager
+def get_session():
+    session = SessionLocal()
     try:
-        yield db
+        yield session
+        session.commit()
+    except:  # noqa: E722
+        session.rollback()
+        raise
     finally:
-        db.close()
+        session.close()

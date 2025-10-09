@@ -1,58 +1,73 @@
 version: "3.9"
+
 services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: marketdb
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
     ports:
-      - "5433:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
+      - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U user -d marketdb"]
       interval: 5s
       timeout: 3s
-      retries: 15
+      retries: 20
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
   api:
-    image: yahoo_data_pipeline
     build: .
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:${DB_PORT}/${POSTGRES_DB}
+      DATABASE_URL: ${DATABASE_URL}
       DB_SCHEMA: ${DB_SCHEMA}
       JWT_SECRET: ${JWT_SECRET}
       JWT_ALG: ${JWT_ALG}
+      API_PORT: ${API_PORT}
     ports:
-      - "${API_PORT}:8000"
-    command: >
-      uvicorn api.main:app --host 0.0.0.0 --port 8000
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-
-  etl:
-    image: yahoo_data_pipeline
-    build: .
+      - "${API_PORT:-8011}:8000"
     depends_on:
       db:
         condition: service_healthy
-      api:
-        condition: service_healthy
+
+  etl:
+    build: .
+    command: ["python", "-m", "etl.ingest_async"]
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:${DB_PORT}/${POSTGRES_DB}
+      DATABASE_URL: ${DATABASE_URL}
       DB_SCHEMA: ${DB_SCHEMA}
       TICKERS: ${TICKERS}
       POLL_SECONDS: ${POLL_SECONDS}
       FETCH_CONCURRENCY: ${FETCH_CONCURRENCY}
-    command: ["python", "-m", "etl.ingest_async"]
-    restart: always
+    depends_on:
+      api:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    depends_on:
+      api:
+        condition: service_started
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    ports:
+      - "3030:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_started
 
 volumes:
-  pgdata:
+  dbdata:

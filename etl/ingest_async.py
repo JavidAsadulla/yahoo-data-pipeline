@@ -1,62 +1,52 @@
-import os, asyncio, anyio
-from typing import List, Tuple
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-from sqlalchemy import select
+import asyncio
+import os
 import structlog
+from sqlalchemy import select
 
-from api.db import SessionLocal
-from api.models import MarketData, Ticker
-from .sources import fetch_price_yahoo_snapshot
+from api.db import get_session, ensure_schema
+from api.models import Ticker, Market, Base
+from .sources import fetch_latest_price
 
 log = structlog.get_logger()
 
-TICKERS = [t.strip().upper() for t in os.getenv("TICKERS", "AAPL,MSFT,TSLA").split(",") if t.strip()]
+DEFAULT_TICKERS = "AAPL,MSFT,TSLA,AMZN,GOOGL,META,NVDA,NFLX,ORCL,IBM"
+
 POLL_SECONDS = int(os.getenv("POLL_SECONDS", "30"))
 CONCURRENCY = int(os.getenv("FETCH_CONCURRENCY", "5"))
+TICKERS = [s.strip().upper() for s in os.getenv("TICKERS", DEFAULT_TICKERS).split(",") if s.strip()]
 
-def ensure_ticker(db: Session, symbol: str) -> Ticker:
-    t = db.execute(select(Ticker).where(Ticker.symbol == symbol)).scalar_one_or_none()
-    if t:
-        return t
-    t = Ticker(symbol=symbol)
-    db.add(t)
-    db.commit()
-    db.refresh(t)
-    return t
+def ingest_symbol(symbol: str):
+    price, ts = fetch_latest_price(symbol)
+    if price is None or ts is None:
+        log.warning("no_price", symbol=symbol)
+        return
+    with get_session() as s:
+        ticker = s.execute(select(Ticker).where(Ticker.symbol == symbol)).scalar_one_or_none()
+        if not ticker:
+            ticker = Ticker(symbol=symbol)
+            s.add(ticker)
+            s.flush()
+        row = Market(ticker_id=ticker.id, price=price, ts=ts)
+        try:
+            s.add(row)
+            s.flush()
+            log.info("ingested", symbol=symbol, price=str(price), ts=ts.isoformat())
+        except Exception as e:
+            s.rollback()
+            log.warning("ingest_conflict", symbol=symbol, err=str(e))
 
-async def fetch_one(ticker: str) -> Tuple[str, object, object]:
-    price, ts = await anyio.to_thread.run_sync(fetch_price_yahoo_snapshot, ticker)
-    return ticker, price, ts
-
-async def fetch_all(tickers: List[str]) -> List[Tuple[str, object, object]]:
+async def run_loop():
+    log.info("etl_start", tickers=TICKERS, poll_seconds=POLL_SECONDS)
     sem = asyncio.Semaphore(CONCURRENCY)
-    async def _w(t: str):
-        async with sem:
-            return await fetch_one(t)
-    return await asyncio.gather(*[_w(t) for t in tickers])
-
-def write_batch(rows: List[Tuple[str, object, object]]):
-    db: Session = SessionLocal()
-    try:
-        for symbol, price, ts in rows:
-            t = ensure_ticker(db, symbol)
-            db.add(MarketData(ticker_id=t.id, price=price, ts=ts))
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-    finally:
-        db.close()
-
-async def run_once():
-    rows = await fetch_all(TICKERS)
-    await anyio.to_thread.run_sync(write_batch, rows)
-    log.info("etl_cycle_complete", tickers=len(TICKERS), rows=len(rows))
-
-async def main():
     while True:
-        await run_once()
+        async def worker(sym: str):
+            async with sem:
+                await asyncio.to_thread(ingest_symbol, sym)
+        await asyncio.gather(*[worker(sym) for sym in TICKERS])
         await asyncio.sleep(POLL_SECONDS)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    ensure_schema()
+    with get_session() as s:
+        Base.metadata.create_all(bind=s.bind)
+    asyncio.run(run_loop())

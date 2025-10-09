@@ -1,43 +1,38 @@
 import os
-from sqlalchemy import Integer, String, Numeric, DateTime, ForeignKey, Index, UniqueConstraint
-from sqlalchemy.orm import relationship, Mapped, mapped_column
-from sqlalchemy.sql import func
-from .db import Base
+from datetime import datetime, timezone
+from sqlalchemy import (
+    BigInteger, Column, DateTime, DECIMAL, ForeignKey, Integer, String,
+    UniqueConstraint, text
+)
+from sqlalchemy.orm import declarative_base, relationship
 
-DB_SCHEMA = os.getenv("DB_SCHEMA", "market") or None
+DB_SCHEMA = os.getenv("DB_SCHEMA", "market")
+Base = declarative_base()
+
+def tz_aware_now():
+    return datetime.now(timezone.utc)
 
 class Ticker(Base):
     __tablename__ = "ticker"
+    __table_args__ = {"schema": DB_SCHEMA}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(16), nullable=False, unique=True, index=True)
+    name = Column(String(64))
+    sector = Column(String(64))
+
+    prices = relationship("Market", back_populates="ticker", cascade="all, delete-orphan")
+
+class Market(Base):
+    __tablename__ = "market"
     __table_args__ = (
-        UniqueConstraint("symbol", name="uq_ticker_symbol"),
-        {"schema": DB_SCHEMA} if DB_SCHEMA else {},
+        UniqueConstraint("ticker_id", "ts", name="uq_market_ticker_ts"),
+        {"schema": DB_SCHEMA},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    symbol: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
-    name: Mapped[str | None] = mapped_column(String(100))
-    sector: Mapped[str | None] = mapped_column(String(100))
-    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    ticker_id = Column(Integer, ForeignKey(f'"{DB_SCHEMA}".ticker.id', ondelete="CASCADE"), index=True)
+    price = Column(DECIMAL(18, 6), nullable=False)
+    ts = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW() AT TIME ZONE 'UTC'"))
 
-    prices: Mapped[list["MarketData"]] = relationship(
-        back_populates="ticker", cascade="all, delete-orphan"
-    )
-
-class MarketData(Base):
-    __tablename__ = "market_data"
-    __table_args__ = (
-        Index("ix_market_data_ticker_ts", "ticker_id", "ts"),
-        UniqueConstraint("ticker_id", "ts", name="uq_tickerid_ts"),
-        {"schema": DB_SCHEMA} if DB_SCHEMA else {},
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    ticker_id: Mapped[int] = mapped_column(
-        ForeignKey(f'{DB_SCHEMA + "." if DB_SCHEMA else ""}ticker.id', ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    price: Mapped[Numeric] = mapped_column(Numeric(18, 6), nullable=False)
-    ts: Mapped[DateTime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, server_default=func.now())
-
-    ticker: Mapped["Ticker"] = relationship(back_populates="prices")
+    ticker = relationship("Ticker", back_populates="prices")
