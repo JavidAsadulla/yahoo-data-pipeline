@@ -27,14 +27,12 @@ try:
 except Exception:
     pass
 
-
 def _decimalize(x) -> Optional[Decimal]:
     if x is None:
         return None
-    try:
-        return Decimal(str(round(float(x), 6)))
-    except Exception:
-        return None
+    d = Decimal(str(x))
+    d = d.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    return d.normalize()
 
 
 def _respectful_delay():

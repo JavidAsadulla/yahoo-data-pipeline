@@ -58,7 +58,7 @@ Use the `access_token` as:
 curl -H "Authorization: Bearer <TOKEN>" http://localhost:8011/tickers/
 ```
 
-### 🪟 PowerShell Example (Windows)
+### PowerShell Example (Windows)
 
 PowerShell uses `Invoke-WebRequest` instead of curl syntax:
 
@@ -75,7 +75,7 @@ Invoke-WebRequest -Uri "http://localhost:8011/data/" -Method POST -Headers $head
 
 ---
 
-### 💡 Note on Duplicates
+###  Note on Duplicates
 
 Each record in `market.market` is **unique per `(ticker_id, ts)`**.  
 If you try to insert the same timestamp twice for the same symbol, you’ll get:
@@ -91,26 +91,26 @@ $body = '{"symbol":"AAPL","price":"191.456789","ts":"2025-01-01T10:05:00Z"}'
 Invoke-WebRequest -Uri "http://localhost:8011/data/" -Method POST -Headers $headers -Body $body
 ```
 
-✅ This ensures no duplicate time-series rows are created for the same ticker.
+This ensures no duplicate time-series rows are created for the same ticker.
 
 ---
 
-### 📊 Example: Uniqueness in `market.market`
+### Example: Uniqueness in `market.market`
 
-| id | ticker_id | symbol | price      | ts                        |
-|----|------------|---------|-------------|----------------------------|
-| 1  | 1          | AAPL    | 190.123456  | 2025-01-01T10:00:00Z      |
-| 2  | 1          | AAPL    | 191.456789  | 2025-01-01T10:05:00Z ✅   |
-| 3  | 2          | MSFT    | 320.987654  | 2025-01-01T10:00:00Z ✅   |
+| id | ticker_id | symbol | price      | ts                      |
+|----|------------|---------|-------------|----------------------|
+| 1  | 1          | AAPL    | 190.123456  | 2025-01-01T10:00:00Z |
+| 2  | 1          | AAPL    | 191.456789  | 2025-01-01T10:05:00Z |
+| 3  | 2          | MSFT    | 320.987654  | 2025-01-01T10:00:00Z |
 
 > 🔒 The `(ticker_id, ts)` pair must be unique.  
-> - ✅ Different symbols can share the same timestamp.  
-> - ✅ The same symbol can have multiple timestamps.  
-> - ❌ The same symbol *cannot* have the same timestamp twice.
+> - Different symbols can share the same timestamp.  
+> - The same symbol can have multiple timestamps.  
+> - The same symbol *cannot* have the same timestamp twice.
 
 ---
 
-## 🔄 End-to-End Data Flow
+## End-to-End Data Flow
 
 ```
                          ┌─────────────────────────┐
@@ -147,7 +147,7 @@ Invoke-WebRequest -Uri "http://localhost:8011/data/" -Method POST -Headers $head
           Time-series store
 ```
 
-### 📌 Ports & Endpoints
+### Ports & Endpoints
 
 | Component   | URL / Port        | Description                     |
 |--------------|------------------|----------------------------------|
@@ -166,11 +166,3 @@ Invoke-WebRequest -Uri "http://localhost:8011/data/" -Method POST -Headers $head
 - `API_PORT`
 - `TICKERS`, `POLL_SECONDS`, `FETCH_CONCURRENCY`
 
----
-
-## Testing
-
-```bash
-docker compose up -d db api
-pytest -q
-```
