@@ -1,31 +1,93 @@
-from decimal import Decimal
+import time
+import random
 from datetime import datetime, timezone
-from tenacity import retry, wait_exponential, stop_after_attempt
+from decimal import Decimal
+from typing import Optional
+import requests
 import yfinance as yf
-import pandas as pd
+from tenacity import retry, stop_after_attempt, wait_exponential
 
-pd.options.mode.copy_on_write = True
 
-def decimalize(x: float) -> Decimal:
-    return Decimal(str(round(float(x), 6)))
+_SESSION = requests.Session()
+_SESSION.headers.update({
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/127.0 Safari/537.36"
+    ),
+    "Accept": "application/json,text/plain,*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Connection": "keep-alive",
+})
 
-@retry(wait=wait_exponential(multiplier=1, min=1, max=10), stop=stop_after_attempt(4))
-def fetch_price_yahoo_snapshot(ticker: str) -> tuple[Decimal, datetime]:
-    t = yf.Ticker(ticker)
-    price = None
+
+try:
+    import yfinance.shared as yfs
+    yfs._SESSION = _SESSION
+except Exception:
+    pass
+
+def _decimalize(x) -> Optional[Decimal]:
+    if x is None:
+        return None
+    d = Decimal(str(x))
+    d = d.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    return d.normalize()
+
+
+def _respectful_delay():
+    """Small jitter delay to spread out Yahoo requests."""
+    time.sleep(random.uniform(0.5, 1.2))
+
+
+@retry(stop=stop_after_attempt(4), wait=wait_exponential(multiplier=0.5, max=6))
+def fetch_latest_price(symbol: str) -> tuple[Optional[Decimal], Optional[datetime]]:
+    """
+    Fetch latest price for symbol using yfinance.
+    Handles rate limits and Yahoo 429 responses gracefully.
+    """
+    _respectful_delay()
+    tkr = yf.Ticker(symbol)
+
     try:
-        fi = t.fast_info
-        if fi and "lastPrice" in fi and fi["lastPrice"]:
-            price = decimalize(fi["lastPrice"])
+        price = getattr(tkr.fast_info, "last_price", None)
+        if price is not None:
+            return _decimalize(price), datetime.now(timezone.utc)
     except Exception:
-        price = None
+        pass
 
-    if price is not None:
-        return price, datetime.now(timezone.utc).replace(microsecond=0)
 
-    df = t.history(period="1d", interval="1m")
-    if df is None or df.empty:
-        raise RuntimeError(f"No data from Yahoo for {ticker}")
-    close_px = df["Close"].iloc[-1]
-    ts_utc = df.index[-1].tz_convert("UTC").to_pydatetime().replace(microsecond=0)
-    return decimalize(close_px), ts_utc
+    for interval in ("1m", "2m", "5m"):
+        _respectful_delay()
+        try:
+            hist = tkr.history(period="1d", interval=interval, prepost=True, raise_errors=False)
+            if hist is not None and not hist.empty:
+                row = hist.iloc[-1]
+                price = _decimalize(row.get("Close"))
+                ts = row.name.to_pydatetime().astimezone(timezone.utc)
+                if price:
+                    return price, ts
+        except Exception:
+            continue
+
+
+    url = f"https://query2.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
+    for attempt in range(3):
+        _respectful_delay()
+        try:
+            r = _SESSION.get(url, timeout=10)
+            if r.status_code in (429, 999):
+                sleep_s = 2 * (attempt + 1)
+                print(f"[{symbol}] Rate limited ({r.status_code}), retrying in {sleep_s}s...")
+                time.sleep(sleep_s)
+                continue
+            r.raise_for_status()
+            data = r.json()
+            meta = data.get("chart", {}).get("result", [{}])[0].get("meta", {})
+            price = meta.get("regularMarketPrice")
+            if price:
+                return _decimalize(price), datetime.now(timezone.utc)
+        except Exception:
+            continue
+
+    return None, None

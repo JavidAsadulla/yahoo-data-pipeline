@@ -1,16 +1,19 @@
 import logging
 import structlog
 
-def setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+def setup_logging(level: int = logging.INFO):
+    timestamper = structlog.processors.TimeStamper(fmt="iso", utc=True)
     structlog.configure(
         processors=[
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.stdlib.add_log_level,
+            structlog.contextvars.merge_contextvars,
+            timestamper,
+            structlog.processors.add_log_level,
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),
         ],
-        wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
-        cache_logger_on_first_use=True,
+        wrapper_class=structlog.make_filtering_bound_logger(level),
+        logger_factory=structlog.PrintLoggerFactory(),
     )
+    logging.basicConfig(level=level)
+    return structlog.get_logger()

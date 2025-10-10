@@ -1,0 +1,151 @@
+{
+  "uid": "fastapi-overview",
+  "title": "FastAPI Overview",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-3h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "handler",
+        "type": "query",
+        "label": "Handler",
+        "datasource": { "type": "prometheus", "uid": "__expr__" },
+        "query": "label_values(http_requests_total, handler)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Traffic & Errors",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests per second",
+      "targets": [
+        { "expr": "sum(rate(http_requests_total[1m]))", "legendFormat": "rps" }
+      ],
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 1 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by handler (rps)",
+      "targets": [
+        { "expr": "sum by (handler) (rate(http_requests_total{handler!=\"none\"}[1m]))", "legendFormat": "{{handler}}" }
+      ],
+      "gridPos": { "h": 7, "w": 16, "x": 8, "y": 1 }
+    },
+    {
+      "type": "stat",
+      "title": "Error rate (4xx+5xx) %",
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "horizontal" },
+      "targets": [
+        { "expr": "100 * sum(rate(http_requests_total{status=~\"4..|5..\"}[5m])) / sum(rate(http_requests_total[5m]))" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "orange", "value": 0.02 }, { "color": "red", "value": 0.05 } ] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 8 }
+    },
+    {
+      "type": "bargauge",
+      "title": "Requests by status (5m)",
+      "options": { "orientation": "horizontal" },
+      "targets": [
+        { "expr": "sum by (status) (rate(http_requests_total[5m]))", "legendFormat": "{{status}}" }
+      ],
+      "gridPos": { "h": 4, "w": 18, "x": 6, "y": 8 }
+    },
+
+    {
+      "type": "row",
+      "title": "Latency",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 12 },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency p50 / p90 / p99 (seconds)",
+      "description": "Uses http_request_duration_seconds histogram (prometheus_fastapi_instrumentator).",
+      "targets": [
+        { "expr": "histogram_quantile(0.5,  sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.9,  sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p90" },
+        { "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p99" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 13 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency by handler (avg)",
+      "targets": [
+        { "expr": "sum by (handler) (rate(http_request_duration_seconds_sum{handler!=\"none\"}[5m])) / sum by (handler) (rate(http_request_duration_seconds_count{handler!=\"none\"}[5m]))", "legendFormat": "{{handler}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 13 }
+    },
+
+    {
+      "type": "row",
+      "title": "Process & GC",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU seconds (rate)",
+      "targets": [
+        { "expr": "rate(process_cpu_seconds_total[1m])", "legendFormat": "cpu" }
+      ],
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 21 }
+    },
+    {
+      "type": "timeseries",
+      "title": "RSS Memory",
+      "targets": [
+        { "expr": "process_resident_memory_bytes", "legendFormat": "rss" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 21 }
+    },
+    {
+      "type": "stat",
+      "title": "Uptime (process)",
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        { "expr": "time() - process_start_time_seconds" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 21 }
+    },
+
+    {
+      "type": "row",
+      "title": "GC (Python)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "GC Collections by generation",
+      "targets": [
+        { "expr": "increase(python_gc_collections_total{generation=\"0\"}[5m])", "legendFormat": "gen0" },
+        { "expr": "increase(python_gc_collections_total{generation=\"1\"}[5m])", "legendFormat": "gen1" },
+        { "expr": "increase(python_gc_collections_total{generation=\"2\"}[5m])", "legendFormat": "gen2" }
+      ],
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 28 }
+    }
+  ]
+}
