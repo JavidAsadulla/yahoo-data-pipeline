@@ -103,7 +103,7 @@ This ensures no duplicate time-series rows are created for the same ticker.
 | 2  | 1          | AAPL    | 191.456789  | 2025-01-01T10:05:00Z |
 | 3  | 2          | MSFT    | 320.987654  | 2025-01-01T10:00:00Z |
 
-> 🔒 The `(ticker_id, ts)` pair must be unique.  
+> - The `(ticker_id, ts)` pair must be unique.  
 > - Different symbols can share the same timestamp.  
 > - The same symbol can have multiple timestamps.  
 > - The same symbol *cannot* have the same timestamp twice.
